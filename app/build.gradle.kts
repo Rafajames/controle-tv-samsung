@@ -24,4 +24,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-dependencies { implementation("com.squareup.okhttp3:okhttp:4.12.0") }
+dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+}

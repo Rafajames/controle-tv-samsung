@@ -25,12 +25,13 @@ import kotlin.concurrent.thread
  * e, por garantia, a varredura antiga da Samsung (porta 8001).
  */
 object TvFinder {
-    data class Found(val brand: String, val ip: String, val name: String)
+    data class Found(val brand: String, val ip: String, val name: String, val location: String? = null)
 
     /** Bloqueia uns 5 segundos; chamar fora da thread principal. */
     fun find(ctx: Context): List<Found> {
         val found = ConcurrentHashMap<String, Found>()   // chave: ip
-        fun add(f: Found) { found.merge(f.ip, f) { old, new -> if (old.name.isBlank() || old.name == old.ip) new else old } }
+        // Marca reconhecida vence o "modo básico" do mesmo aparelho
+        fun add(f: Found) { found.merge(f.ip, f) { old, new -> if (old.brand == "basic" && new.brand != "basic") new else old } }
         val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val lock = wifi.createMulticastLock("controle-tv").apply { setReferenceCounted(false); runCatching { acquire() } }
         try {
@@ -73,12 +74,14 @@ object TvFinder {
                     "roku" in low -> "roku"
                     "webos" in low || "lge-com" in low || "lg smart tv" in low -> "lg"
                     "samsung" in low -> "samsung"
-                    else -> null
-                } ?: continue
+                    else -> "other"
+                }
                 if (!seen.add("$brand$ip")) continue
                 val location = Regex("(?im)^location:\\s*(\\S+)").find(text)?.groupValues?.get(1)
                 pool.execute {
                     when (brand) {
+                        // Outro aparelho: vê pela descrição se é VIDAA ou se aceita o modo básico (volume/DIAL)
+                        "other" -> location?.let { describe(ip, it) }?.let(add)
                         // Samsung responde SSDP também em celulares e caixas de som: confirma que é TV
                         "samsung" -> samsungInfo(ip, 1500)?.let { add(Found("samsung", ip, it)) }
                         else -> add(Found(brand, ip, location?.let { friendlyName(it) } ?: Tv.brands[brand]!!))
@@ -88,6 +91,22 @@ object TvFinder {
             pool.shutdown(); pool.awaitTermination(3, TimeUnit.SECONDS)
         }
     }
+
+    /** Lê a descrição UPnP do aparelho: VIDAA (Hisense/Toshiba) ou TV que aceita o modo básico. */
+    private fun describe(ip: String, location: String): Found? = runCatching {
+        val c = URL(location).openConnection() as HttpURLConnection
+        c.connectTimeout = 1500; c.readTimeout = 1500
+        val dial = c.getHeaderField("Application-URL")
+        val xml = c.inputStream.bufferedReader().use { it.readText() }
+        val low = xml.lowercase()
+        val name = Regex("<friendlyName>([^<]+)</friendlyName>").find(xml)?.groupValues?.get(1)?.replace("&amp;", "&") ?: "TV"
+        when {
+            "hisense" in low || "vidaa" in low || ("toshiba" in low && open(ip, 36669)) -> Found("vidaa", ip, name)
+            "chromecast" in low || "google" in low -> null   // Android/Google TV: achada pelo mDNS
+            "mediarenderer" in low || dial != null -> Found("basic", ip, name, location)
+            else -> null
+        }
+    }.getOrNull()
 
     private fun friendlyName(location: String): String? = runCatching {
         val c = URL(location).openConnection() as HttpURLConnection
@@ -165,6 +184,7 @@ object TvFinder {
         }
         if (open(ip, 3001) || open(ip, 3000)) return Found("lg", ip, "TV LG")
         if (open(ip, 6466) || open(ip, 6467)) return Found("androidtv", ip, "Android TV")
+        if (open(ip, 36669)) return Found("vidaa", ip, "TV VIDAA")
         return null
     }
 

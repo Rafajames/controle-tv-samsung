@@ -133,7 +133,7 @@ class MainActivity : Activity() {
     /** Troca para outra TV (de qualquer marca) e conecta. */
     private fun useTv(f: TvFinder.Found) {
         tv.disconnect()
-        prefs.edit().putString("brand", f.brand).putString("tvName", f.name).apply()
+        prefs.edit().putString("brand", f.brand).putString("tvName", f.name).putString("location", f.location).apply()
         tv = Tv.create(this, tvStatus)
         bindTv()
         tv.setIp(f.ip)
@@ -155,7 +155,7 @@ class MainActivity : Activity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(6), android.text.InputFilter.AllCaps())
         }
         AlertDialog.Builder(this).setTitle("Código da TV")
-            .setMessage("Digite o código de 6 letras/números que apareceu na tela da TV.")
+            .setMessage("Digite o código que apareceu na tela da TV.")
             .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input, LinearLayout.LayoutParams(-1, -2)) })
             .setPositiveButton("Parear") { _, _ -> tv.submitCode(input.text.toString()) }
             .setNegativeButton("Cancelar") { _, _ -> tv.submitCode("") }
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         box.addView(TextView(this).apply {
             textSize = 12f; setTextColor(p.muted)
             text = if (list.isEmpty()) "Nenhuma TV respondeu. Confira se ela está ligada e no mesmo Wi‑Fi."
-                else "${list.size} encontrada(s) no Wi‑Fi · Samsung, LG, Roku e Android/Google TV"
+                else "${list.size} encontrada(s) no Wi‑Fi"
         })
         list.forEach { f ->
             val current = !irMode && f.ip == tv.ip && f.brand == tv.brand

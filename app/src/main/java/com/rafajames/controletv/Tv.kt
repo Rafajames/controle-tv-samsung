@@ -128,7 +128,8 @@ abstract class Tv(ctx: Context, protected val status: (String) -> Unit) {
                 .pingInterval(20, TimeUnit.SECONDS).build()
         }
 
-        val brands = mapOf("samsung" to "Samsung", "lg" to "LG", "roku" to "Roku", "androidtv" to "Android TV / Google TV")
+        val brands = mapOf("samsung" to "Samsung", "lg" to "LG", "roku" to "Roku", "androidtv" to "Android TV / Google TV",
+            "vidaa" to "VIDAA (Hisense/Toshiba)", "basic" to "Modo básico (volume e apps)")
 
         /** Cria o tradutor da TV escolhida (Samsung se nada foi escolhido ainda). */
         fun create(ctx: Context, status: (String) -> Unit): Tv {
@@ -137,6 +138,8 @@ abstract class Tv(ctx: Context, protected val status: (String) -> Unit) {
                 "lg" -> LgTv(c, status)
                 "roku" -> RokuTv(c, status)
                 "androidtv" -> AndroidTv(c, status)
+                "vidaa" -> VidaaTv(c, status)
+                "basic" -> BasicTv(c, status)
                 else -> SamsungTv(c, status)
             }
         }
