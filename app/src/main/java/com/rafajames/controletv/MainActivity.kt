@@ -73,16 +73,9 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.settings).setOnClickListener { showSettings() }
         findViewById<View>(R.id.power).setOnClickListener { buzz(Buzz.HEAVY); if (irMode) ir.send("KEY_POWER") else tv.power() }
         findViewById<View>(R.id.more).setOnClickListener { buzz(); showMore() }
-        findViewById<View>(R.id.search).setOnClickListener { buzz(); showTvApps() }
         findViewById<View>(R.id.keyboard).setOnClickListener { buzz(); showKeyboard() }
         findViewById<View>(R.id.padToggle).setOnClickListener { buzz(); showTouchPad(findViewById<View>(R.id.touchpad).visibility != View.VISIBLE) }
-        findViewById<View>(R.id.appsEdit).setOnClickListener { buzz(); showAllApps() }
-        findViewById<View>(R.id.modeWifi).setOnClickListener { buzz(); if (irMode) { irMode = false; applyMode() } }
-        findViewById<View>(R.id.modeIr).setOnClickListener {
-            buzz()
-            if (!ir.available) status.text = "Este celular não tem infravermelho"
-            else if (!irMode) { irMode = true; applyMode() }
-        }
+        findViewById<View>(R.id.appsEdit).setOnClickListener { buzz(); showApps() }
         applyTheme()
         fitDpad()
         findViewById<View>(R.id.playPause).setOnClickListener {
@@ -97,7 +90,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("askedNotif", true).apply()
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9)
         }
-        findViewById<View>(R.id.statusPill).setOnClickListener { buzz(); showConnection() }
+        findViewById<View>(R.id.statusPill).setOnClickListener { buzz(); scan(pick = true) }
         voiceButton(findViewById(R.id.voice))
         // Uma vez: atalhos iguais aos apps da TV (sai o Xbox, entram YouTube, TV Plus e Browser)
         if (!prefs.getBoolean("appsV2", false)) prefs.edit().putString("apps", defaultApps).putBoolean("appsV2", true).apply()
@@ -220,7 +213,9 @@ class MainActivity : Activity() {
         }
         box.addView(action("Procurar de novo") { scan() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         box.addView(action("Digitar IP manualmente") { askIp() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        if (ir.available) box.addView(action("Usar infravermelho (sem Wi‑Fi)") { showConnection() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        if (ir.available) box.addView(action(if (irMode) "Voltar para o Wi‑Fi" else "Usar infravermelho (sem Wi‑Fi)") {
+            if (irMode) { irMode = false; applyMode() } else showConnection()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         dialog = AlertDialog.Builder(this).setView(android.widget.ScrollView(this).apply { addView(box) }).create()
         dialog.window?.apply { setGravity(android.view.Gravity.BOTTOM); setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)) }
         dialog.show()
@@ -251,12 +246,12 @@ class MainActivity : Activity() {
         window.statusBarColor = p.base; window.navigationBarColor = p.base
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (p.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        listOf(R.id.ctrlPanel to 26, R.id.appsPanel to 24, R.id.modeSeg to 23).forEach { (id, r) ->
+        listOf(R.id.ctrlPanel to 26, R.id.appsPanel to 24).forEach { (id, r) ->
             findViewById<View>(id).background = Themes.glass(p.panel, p.edge, dp(r).toFloat(), d1)
         }
         findViewById<View>(R.id.statusPill).background = Themes.pressable(p, p.panel, dp(24).toFloat(), d1)
         listOf(R.id.volPill, R.id.chPill).forEach { findViewById<View>(it).apply { background = Themes.glass(p.btn, p.edge, dp(32).toFloat(), d1); lift(this, 3) } }
-        listOf(R.id.power, R.id.search, R.id.settings, R.id.mute, R.id.more, R.id.padToggle, R.id.keyboard,
+        listOf(R.id.power, R.id.settings, R.id.mute, R.id.more, R.id.padToggle, R.id.keyboard,
             R.id.source, R.id.voice, R.id.back, R.id.home, R.id.playPause).forEach {
             findViewById<View>(it).apply { background = Themes.pressable(p, p.btn, -1f, d1); lift(this, 3) }
         }
@@ -269,7 +264,6 @@ class MainActivity : Activity() {
         findViewById<android.widget.ImageView>(R.id.statusMode).imageTintList = csl(p.muted)
         findViewById<TextView>(R.id.appsTitle).setTextColor(p.muted)
         findViewById<TextView>(R.id.appsEdit).setTextColor(acc)
-        findViewById<Button>(R.id.more).setTextColor(p.text)
         paintSegment()
         renderApps()
     }
@@ -284,21 +278,25 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Seletor Wi-Fi | IR do topo. */
+    /** Linha de baixo da pílula do topo: modo atual. */
     private fun paintSegment() {
-        val acc = accent
-        listOf(R.id.modeWifi to !irMode, R.id.modeIr to irMode).forEach { (id, on) ->
-            findViewById<TextView>(id).apply {
-                background = if (on) Themes.solid((acc and 0x00FFFFFF) or 0x2E000000, dp(19).toFloat()) else null
-                setTextColor(if (on) acc else pal.muted)
-            }
+        findViewById<TextView>(R.id.statusSub).apply {
+            text = if (irMode) "Infravermelho · toque para trocar" else "Wi‑Fi · toque para trocar"
+            setTextColor(pal.muted)
         }
     }
 
-    /** Apps da TV: grade com busca; tocar abre, segurar fixa no controle. */
-    private fun showTvApps() {
+    /** Apps: uma tela só. Em cima os fixados no controle, embaixo os outros apps da TV. */
+    private fun showApps() {
         val p = pal
-        val grid = android.widget.GridLayout(this).apply { columnCount = 4 }
+        val cell = (resources.displayMetrics.widthPixels - dp(40)) / 4
+        fun grid() = android.widget.GridLayout(this).apply { columnCount = 4 }
+        fun label(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(p.muted); typeface = android.graphics.Typeface.DEFAULT_BOLD; letterSpacing = 0.06f
+            setPadding(dp(2), dp(14), 0, dp(6))
+        }
+        val pinnedGrid = grid(); val otherGrid = grid()
+        val otherLabel = label("OUTROS NA TV")
         val info = TextView(this).apply { textSize = 12f; setTextColor(p.muted) }
         val search = EditText(this).apply {
             hint = "Procurar app"; isSingleLine = true; textSize = 15f; setTextColor(p.text); setHintTextColor(p.muted)
@@ -309,23 +307,33 @@ class MainActivity : Activity() {
             background = Themes.pressable(p, p.btn, dp(20).toFloat(), dp(1)); setPadding(dp(16), 0, dp(16), 0)
         }
         lateinit var dialog: AlertDialog
-        val cell = (resources.displayMetrics.widthPixels - dp(40)) / 4
+        fun add(g: android.widget.GridLayout, v: View) = g.addView(v, android.widget.GridLayout.LayoutParams().apply { width = cell; height = dp(86) })
         fun fill() {
             val q = norm(search.text.toString())
-            info.text = if (tv.installed.isEmpty()) "Nenhum app ainda. Com a TV ligada, toque em Atualizar."
-                else "${tv.installed.size} encontrados · via ${tv.appsSource} · segure para fixar"
-            grid.removeAllViews()
-            tv.installed.filter { q.isEmpty() || norm(it.name).contains(q) }.forEach { a ->
-                val tile = appTile(a.name, logoView(a.name, a.id), false) { dialog.dismiss(); tv.launch(a.name, a.id) }
-                tile.setOnLongClickListener {
-                    buzz(Buzz.HEAVY)
-                    val list = loadApps()
-                    if (list.none { norm(it.name) == norm(a.name) }) {
-                        list.add(minOf(4, list.size), Shortcut(a.name, a.id)); saveApps(list); status.text = "${a.name} fixado no controle"
-                    } else status.text = "${a.name} já está no controle"
-                    true
-                }
-                grid.addView(tile, android.widget.GridLayout.LayoutParams().apply { width = cell; height = dp(86) })
+            val pinned = loadApps()
+            pinnedGrid.removeAllViews(); otherGrid.removeAllViews()
+            pinned.forEachIndexed { i, sc ->
+                if (q.isNotEmpty() && !norm(sc.name).contains(q)) return@forEachIndexed
+                add(pinnedGrid, appTile(sc.name, logoView(sc.name, sc.id), sc.power) { dialog.dismiss(); openShortcut(sc) }.apply {
+                    setOnLongClickListener { buzz(Buzz.HEAVY); dialog.dismiss(); editApp(i); true }
+                })
+            }
+            if (q.isEmpty()) add(pinnedGrid, appTile("Adicionar", glassIcon(R.drawable.ic_add), false) { dialog.dismiss(); addApp() })
+            val others = tv.installed.filter { a -> pinned.none { norm(it.name) == norm(a.name) || it.id == a.id } }
+                .filter { q.isEmpty() || norm(it.name).contains(q) }
+            others.forEach { a ->
+                add(otherGrid, appTile(a.name, logoView(a.name, a.id), false) { dialog.dismiss(); tv.launch(a.name, a.id) }.apply {
+                    setOnLongClickListener {
+                        buzz(Buzz.HEAVY)
+                        val list = loadApps(); list.add(Shortcut(a.name, a.id)); saveApps(list)
+                        status.text = "${a.name} fixado no controle"; fill(); true
+                    }
+                })
+            }
+            otherLabel.visibility = if (others.isEmpty() && tv.installed.isNotEmpty()) View.GONE else View.VISIBLE
+            info.text = when {
+                tv.installed.isEmpty() -> "Os apps da TV aparecem aqui com a TV ligada · toque em Atualizar"
+                else -> "${tv.installed.size} na TV · via ${tv.appsSource} · segure para fixar ou editar"
             }
         }
         val again = Runnable { if (dialog.isShowing) fill() }
@@ -343,22 +351,26 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(TextView(context).apply { text = "Apps da TV"; textSize = 20f; setTextColor(p.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
+                addView(TextView(context).apply { text = "Apps"; textSize = 20f; setTextColor(p.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
                 addView(info)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(refresh)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label("FIXADOS NO CONTROLE")); addView(pinnedGrid); addView(otherLabel); addView(otherGrid)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), dp(20))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(p.sheet); val r = dp(28).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            addView(View(context).apply { background = Themes.solid(p.muted and 0x00FFFFFF or 0x66000000, dp(2).toFloat()) },
+            addView(View(context).apply { background = Themes.solid((p.muted and 0x00FFFFFF) or 0x66000000, dp(2).toFloat()) },
                 LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) })
             addView(head)
-            addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14); bottomMargin = dp(10) })
-            addView(android.widget.ScrollView(context).apply { addView(grid) },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.5).toInt()))
+            addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+            addView(android.widget.ScrollView(context).apply { addView(content) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.58).toInt()))
         }
         dialog = AlertDialog.Builder(this).setView(box).create()
         dialog.setOnDismissListener { handler.removeCallbacks(again) }
@@ -369,7 +381,7 @@ class MainActivity : Activity() {
         fill()
         dialog.show()
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        if (tv.installed.isEmpty() && !irMode) refreshNow()
+        if (tv.installed.isEmpty() && !irMode && tv.ip != null) refreshNow()
     }
 
     // ---------- Status (bolinha colorida) ----------
@@ -683,9 +695,6 @@ class MainActivity : Activity() {
 
         // Apps da TV e versão
         val about = card()
-        val n = tv.installed.size
-        about.addView(line("Apps da TV", note(if (n > 0) "$n · via ${tv.appsSource}  ›" else "procurar  ›")) { dlg.dismiss(); showTvApps() })
-        divider(about)
         about.addView(line("Versão $myVersion", note("Verificar atualização", acc).apply { typeface = bold }) { dlg.dismiss(); checkUpdate() })
         tv.lastError?.let { divider(about); about.addView(line("Último erro da TV", note(it.take(40)))) }
         box.addView(about, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(14) })
@@ -745,13 +754,20 @@ class MainActivity : Activity() {
         val sheet = layoutInflater.inflate(R.layout.more, null)
         wire(sheet)
         val dialog = AlertDialog.Builder(this).setView(sheet).create()
-        val onPad = findViewById<View>(R.id.touchpad).visibility == View.VISIBLE
-        sheet.findViewById<Button>(R.id.mPad).apply {
-            text = if (onPad) "Direcional" else "Touchpad"
-            setCompoundDrawablesRelativeWithIntrinsicBounds(0, if (onPad) R.drawable.ic_dpad else R.drawable.ic_touch, 0, 0)
-            setOnClickListener { buzz(); showTouchPad(!onPad); dialog.dismiss() }
+        val p = pal
+        sheet.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(p.sheet); val r = dp(28).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
-        sheet.findViewById<View>(R.id.mApps).setOnClickListener { buzz(); dialog.dismiss(); showAllApps() }
+        sheet.findViewById<View>(R.id.moreGrab).background = Themes.solid((p.muted and 0x00FFFFFF) or 0x66000000, dp(2).toFloat())
+        sheet.findViewById<TextView>(R.id.moreTitle).setTextColor(p.text)
+        fun paint(v: View) {
+            if (v is ViewGroup) for (i in 0 until v.childCount) paint(v.getChildAt(i))
+            else if (v is Button) {
+                v.setTextColor(p.text); v.background = Themes.pressable(p, p.btn, dp(18).toFloat(), dp(1))
+                if (p.raised) v.elevation = dp(2).toFloat()
+            }
+        }
+        paint(sheet)
         dialog.window?.apply {
             setGravity(android.view.Gravity.BOTTOM)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -770,14 +786,14 @@ class MainActivity : Activity() {
     }
 
     /** Procura TVs de todas as marcas no Wi‑Fi. Uma só: conecta direto; várias: deixa escolher. */
-    private fun scan() {
+    private fun scan(pick: Boolean = false) {
         status.text = "Procurando TVs no Wi‑Fi…"
         thread {
             val list = TvFinder.find(this)
             runOnUiThread {
                 when {
-                    list.size == 1 && tv.ip == null -> useTv(list[0])
-                    list.size == 1 && list[0].ip == tv.ip && list[0].brand == tv.brand -> { status.text = "TV encontrada"; tv.connect() }
+                    !pick && list.size == 1 && tv.ip == null -> useTv(list[0])
+                    !pick && list.size == 1 && list[0].ip == tv.ip && list[0].brand == tv.brand -> { status.text = "TV encontrada"; tv.connect() }
                     else -> showTvPicker(list)
                 }
             }
@@ -1005,7 +1021,7 @@ class MainActivity : Activity() {
         apps.take(shown).forEachIndexed { i, sc ->
             appsRow.addView(appTile(sc.name, logoView(sc.name, sc.id), sc.power) { openShortcut(sc) }.also { enableDrag(it, i) })
         }
-        appsRow.addView(if (apps.size >= slots) appTile("Todos", glassIcon(R.drawable.ic_grid), false) { showAllApps() }
+        appsRow.addView(if (apps.size >= slots) appTile("Todos", glassIcon(R.drawable.ic_grid), false) { showApps() }
             else appTile("Adicionar", glassIcon(R.drawable.ic_add), false) { addApp() })
         repeat(slots - appsRow.childCount) { appsRow.addView(View(this), LinearLayout.LayoutParams(0, dp(78), 1f)) }
     }
@@ -1035,18 +1051,6 @@ class MainActivity : Activity() {
         setImageResource(icon); scaleType = android.widget.ImageView.ScaleType.CENTER
         imageTintList = android.content.res.ColorStateList.valueOf(pal.muted)
         background = Themes.glass(pal.btn, pal.edge, dp(16).toFloat(), dp(1))
-    }
-
-    private fun showAllApps() {
-        val apps = loadApps()
-        AlertDialog.Builder(this).setTitle("Apps")
-            .setAdapter(appAdapter(apps.map { it.name to it.id })) { _, w -> openShortcut(apps[w]) }
-            .setNeutralButton("Adicionar") { _, _ -> addApp() }
-            .setNegativeButton("Editar") { _, _ ->
-                AlertDialog.Builder(this).setTitle("Editar qual?")
-                    .setItems(apps.map { it.name }.toTypedArray()) { _, w -> editApp(w) }.show()
-            }
-            .show()
     }
 
     /** Abre o app; se for "cena" e a TV estiver desligada, liga antes (Wake-on-LAN). */

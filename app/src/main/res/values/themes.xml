@@ -171,6 +171,16 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:stateListAnimator">@animator/press</item>
     </style>
+    <style name="MoreKey" parent="android:Widget.DeviceDefault.Button.Borderless">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">56dp</item>
+        <item name="android:layout_margin">5dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:stateListAnimator">@animator/press</item>
+    </style>
     <style name="Seg">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">match_parent</item>
