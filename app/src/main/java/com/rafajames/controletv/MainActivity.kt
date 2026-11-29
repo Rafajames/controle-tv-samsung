@@ -117,8 +117,10 @@ class MainActivity : Activity() {
     // ---------- TV escolhida (Samsung, LG, Roku ou Android TV) ----------
 
     private val tvStatus: (String) -> Unit = { msg ->
-        // "Conectando…" e "Conectado" já aparecem na bolinha do topo
-        if (msg != "Conectando…" && msg != "Conectado à TV") runOnUiThread { status.text = msg }
+        // "Conectando…" e "Conectado" já aparecem na bolinha do topo; TV desligada vira um aviso curto
+        val offline = msg.startsWith("Não achei") || msg.contains("desligada") || msg.contains("não respondeu")
+        if (msg != "Conectando…" && msg != "Conectado à TV")
+            runOnUiThread { status.text = if (offline) "TV desligada ou fora do Wi‑Fi" else msg }
     }
 
     /** Liga os avisos da TV atual à tela. */
@@ -400,18 +402,21 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Aviso flutuante: aparece por alguns segundos e some (não empurra a tela). */
+    /** Aviso flutuante: aparece rápido (2 a 4 s), some sozinho e não repete a mesma frase em seguida. */
     private inner class Banner(private val view: TextView) {
-        private val hide = Runnable { view.animate().alpha(0f).setDuration(250).withEndAction { view.visibility = View.GONE } }
+        private val hide = Runnable { view.animate().alpha(0f).setDuration(200).withEndAction { view.visibility = View.GONE } }
+        private var lastAt = 0L
         var text: CharSequence = ""
             set(v) {
-                field = v
                 if (v.isEmpty()) return
+                val now = System.currentTimeMillis()
+                if (v.toString() == field.toString() && now - lastAt < 20_000) return   // mesma frase há pouco: não mostra de novo
+                field = v; lastAt = now
                 view.text = v
                 if (view.visibility != View.VISIBLE) { view.alpha = 0f; view.visibility = View.VISIBLE }
                 view.animate().alpha(1f).setDuration(150)
                 handler.removeCallbacks(hide)
-                handler.postDelayed(hide, 3000L + v.length * 40L)
+                handler.postDelayed(hide, (2000L + v.length * 25L).coerceAtMost(4000L))
             }
         init { view.setOnClickListener { handler.removeCallbacks(hide); hide.run() } }
     }
