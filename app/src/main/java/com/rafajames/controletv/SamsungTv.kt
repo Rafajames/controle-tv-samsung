@@ -67,7 +67,7 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         val token = prefs.getString("token", null)
         status("Conectando…")
         diag("Conectando wss://$host:8002 (${if (token == null) "sem chave: a TV vai pedir Permitir" else "com chave salva"})")
-        val name = Base64.encodeToString("Controle Poco".toByteArray(), Base64.NO_WRAP)
+        val name = Base64.encodeToString("Controle TV".toByteArray(), Base64.NO_WRAP)
         val url = "wss://$host:8002/api/v2/channels/samsung.remote.control?name=$name" +
             (token?.let { "&token=$it" } ?: "")
         ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
