@@ -138,12 +138,8 @@ class MainActivity : Activity() {
         bindTv()
         tv.setIp(f.ip)
         if (irMode) irMode = false
-        status.text = when (f.brand) {
-            "lg" -> "Conectando a ${f.name}: escolha Permitir/Sim na TV"
-            "androidtv" -> "Conectando a ${f.name}: a TV vai mostrar um código"
-            "samsung" -> "Conectando a ${f.name}: aceite o aviso na TV se aparecer"
-            else -> "Conectando a ${f.name}…"
-        }
+        Diag.add("[App] TV escolhida: ${f.brand} ${f.name} ${f.ip}")
+        status.text = "Conectando a ${f.name}…"
         applyMode()
         renderApps()
     }
@@ -695,6 +691,8 @@ class MainActivity : Activity() {
 
         // Apps da TV e versão
         val about = card()
+        about.addView(line("Diagnóstico da conexão", note("Enviar relatório  ›", acc).apply { typeface = bold }) { showDiag() })
+        divider(about)
         about.addView(line("Versão $myVersion", note("Verificar atualização", acc).apply { typeface = bold }) { dlg.dismiss(); checkUpdate() })
         tv.lastError?.let { divider(about); about.addView(line("Último erro da TV", note(it.take(40)))) }
         box.addView(about, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(14) })
@@ -707,6 +705,34 @@ class MainActivity : Activity() {
             decorView.systemUiVisibility = if (p.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
         dlg.show()
+    }
+
+    /** Relatório da conexão: o que aconteceu, passo a passo, para mandar pelo WhatsApp. */
+    private fun report(): String = buildString {
+        appendLine("Relatório · Controle TV $myVersion")
+        appendLine("Celular: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+        appendLine("TV: ${tv.brandName} · ${tv.tvName ?: "-"} · modelo ${tv.model ?: "-"} · IP ${tv.ip ?: "-"}")
+        appendLine("Modo: ${if (irMode) "infravermelho" else "Wi‑Fi"} · conectado: ${if (tv.connected) "sim" else "não"} · apps: ${tv.installed.size} (${tv.appsSource})")
+        tv.lastError?.let { appendLine("Último erro: $it") }
+        appendLine("--- passo a passo ---")
+        append(Diag.text().ifEmpty { "(vazio: toque num botão do controle para tentar conectar e abra de novo)" })
+    }
+
+    private fun showDiag() {
+        val text = report()
+        val view = TextView(this).apply {
+            this.text = text; textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        AlertDialog.Builder(this).setTitle("Diagnóstico")
+            .setView(android.widget.ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Enviar relatório") { _, _ ->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text)
+                }, "Enviar relatório"))
+            }
+            .setNeutralButton("Tentar conectar") { _, _ -> if (!irMode) { autoScanned = false; tv.connect() } }
+            .setNegativeButton("Fechar", null).show()
     }
 
     /** IP da TV digitado à mão, ou procurar no Wi-Fi. */

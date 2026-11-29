@@ -59,10 +59,12 @@ class AndroidTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         state(State.CONNECTING)
         thread {
             try {
+                diag(if (!paired) "Não pareado: iniciando pareamento (porta 6467)" else "Pareado: conectando (porta 6466)")
                 if (!paired) pair(host)
                 remote(host)
             } catch (e: Exception) {
                 lastError = e.message
+                diag("Falha: ${Diag.err(e)}")
                 if (paired && e is javax.net.ssl.SSLException) prefs.edit().remove("atvPaired_$ip").apply()
                 state(State.FAILED)
                 status(if (!paired) "Não consegui parear com a TV. Toque num botão para tentar de novo"
@@ -135,6 +137,7 @@ class AndroidTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
             expect(20)
             writeFrame(out, outer(30, Pb().msg(1, enc).int(2, 1)))
             expect(31)
+            diag("TV aceitou o pedido: mostrando o código na tela")
             // A TV agora mostra o código
             codes.clear()
             status("Digite o código que apareceu na TV")
@@ -153,6 +156,7 @@ class AndroidTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
             writeFrame(out, outer(40, Pb().bytes(1, secret)))
             expect(41)
             prefs.edit().putBoolean("atvPaired_$ip", true).apply()
+            diag("Pareamento concluído")
             status("Pareado! Conectando…")
         }
     }
@@ -188,6 +192,7 @@ class AndroidTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
                 }
                 m[40] != null -> {                                                 // remote_start: pronto
                     if (!connected) {
+                        diag("Conectado")
                         connecting = false; state(State.CONNECTED); status("Conectado à TV")
                         loadDefaultApps()
                         pending?.invoke(); pending = null

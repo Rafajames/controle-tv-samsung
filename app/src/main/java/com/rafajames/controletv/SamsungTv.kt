@@ -65,7 +65,8 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         connecting = true
         onState?.invoke(State.CONNECTING)
         val token = prefs.getString("token", null)
-        status(if (token == null) "Conectando… aceite o aviso na TV" else "Conectando…")
+        status("Conectando…")
+        diag("Conectando wss://$host:8002 (${if (token == null) "sem chave: a TV vai pedir Permitir" else "com chave salva"})")
         val name = Base64.encodeToString("Controle Poco".toByteArray(), Base64.NO_WRAP)
         val url = "wss://$host:8002/api/v2/channels/samsung.remote.control?name=$name" +
             (token?.let { "&token=$it" } ?: "")
@@ -74,6 +75,7 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
                 val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (msg.optString("event")) {
                     "ms.channel.connect" -> {
+                        diag("Conectado")
                         connected = true; connecting = false
                         onState?.invoke(State.CONNECTED)
                         msg.optJSONObject("data")?.optString("token")?.takeIf { it.isNotEmpty() }
@@ -108,6 +110,7 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
                     "ms.remote.imeStart" -> onIme?.invoke(true)
                     "ms.remote.imeEnd" -> onIme?.invoke(false)
                     "ms.channel.unauthorized" -> {
+                        diag("TV recusou (unauthorized)")
                         connecting = false
                         onState?.invoke(State.FAILED)
                         status("A TV recusou. Toque num botão e aceite o aviso na TV")
@@ -116,6 +119,7 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket != ws) return
+                diag("Falha: ${Diag.err(t)}" + (response?.let { " · HTTP ${it.code}" } ?: ""))
                 connected = false; connecting = false
                 onState?.invoke(State.FAILED)
                 status("Não achei a TV. Se estiver desligada, toque no botão vermelho para ligar")

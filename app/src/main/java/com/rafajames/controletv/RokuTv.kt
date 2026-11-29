@@ -36,6 +36,7 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         state(State.CONNECTING)
         thread {
             val info = get("/query/device-info")
+            diag(if (info == null) "Sem resposta em $base/query/device-info" else "Respondeu em $base")
             if (info == null) { state(State.FAILED); status("Não achei a Roku TV. Ela está ligada e no mesmo Wi‑Fi?"); return@thread }
             model = tag(info, "user-device-name") ?: tag(info, "model-name")
             state(State.CONNECTED)

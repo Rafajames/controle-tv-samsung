@@ -41,6 +41,7 @@ object TvFinder {
             )
             jobs.forEach { it.join(9000) }
         } finally { runCatching { lock.release() } }
+        Diag.add("[Busca] rede ${localPrefix() ?: "?"}.x · " + (found.values.joinToString { "${it.brand} ${it.name} ${it.ip}" }.ifEmpty { "nenhuma TV respondeu" }))
         return found.values.sortedWith(compareBy({ it.brand }, { it.name }))
     }
 
@@ -153,7 +154,9 @@ object TvFinder {
         ?.hostAddress?.substringBeforeLast('.')
 
     /** IP digitado à mão: descobre a marca pelas portas que a TV responde. */
-    fun identify(ip: String): Found? {
+    fun identify(ip: String): Found? = identifyRaw(ip).also { Diag.add("[IP manual] $ip → ${it?.brand ?: "nenhuma TV respondeu"}") }
+
+    private fun identifyRaw(ip: String): Found? {
         samsungInfo(ip, 1500)?.let { return Found("samsung", ip, it) }
         runCatching {
             val c = URL("http://$ip:8060/query/device-info").openConnection() as HttpURLConnection

@@ -16,6 +16,19 @@ import javax.net.ssl.X509TrustManager
  * Uma TV na rede. Cada marca tem seu "tradutor" (SamsungTv, LgTv, RokuTv, AndroidTv);
  * a tela fala sempre com os nomes de tecla da Samsung (KEY_UP, KEY_VOLUP…) e cada marca traduz.
  */
+/** Diário da conexão (últimas linhas), para o "Enviar relatório" das Configurações. */
+object Diag {
+    private val lines = ArrayDeque<String>()
+    private val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    @Synchronized fun add(s: String) {
+        lines.addLast(fmt.format(java.util.Date()) + "  " + s)
+        while (lines.size > 80) lines.removeFirst()
+    }
+    @Synchronized fun text() = lines.joinToString("\n")
+    /** Erro em uma linha: tipo + mensagem (+ causa). */
+    fun err(t: Throwable?) = t?.let { e -> e.javaClass.simpleName + ": " + (e.message ?: "") + (e.cause?.let { " ← ${it.javaClass.simpleName}: ${it.message}" } ?: "") } ?: "?"
+}
+
 abstract class Tv(ctx: Context, protected val status: (String) -> Unit) {
 
     enum class State { CONNECTING, CONNECTED, FAILED, OFFLINE }
@@ -85,6 +98,8 @@ abstract class Tv(ctx: Context, protected val status: (String) -> Unit) {
     }
 
     protected fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    protected fun diag(s: String) = Diag.add("[$brandName] $s")
 
     /** Wake-on-LAN: liga TVs que aceitam "ligar pela rede". */
     protected fun wake(mac: String) = runCatching {

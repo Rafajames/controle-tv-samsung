@@ -40,19 +40,25 @@ class LgTv(private val ctx: Context, status: (String) -> Unit) : Tv(ctx, status)
         if (connected || connecting) return
         connecting = true
         state(State.CONNECTING)
+        status("Conectando…")
         open("wss://$host:3001", fallback = "ws://$host:3000")
     }
 
     private fun open(url: String, fallback: String?) {
+        diag("Abrindo $url")
         ws = lanClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { register(webSocket) }
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                diag("Conexão aberta em $url · enviando pedido de registro (${if (prefs.getString("lgKey_$ip", null) != null) "com chave salva" else "sem chave"})")
+                register(webSocket)
+            }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val payload = msg.optJSONObject("payload") ?: JSONObject()
-                if (msg.optString("type") == "error") lastError = msg.optString("error")
+                if (msg.optString("type") == "error") { lastError = msg.optString("error"); diag("Erro da TV: ${msg.optString("error")}") }
                 if (msg.optString("id") == "reg") {
                     when {
                         msg.optString("type") == "registered" -> {
+                            diag("Registrado: TV aceitou o controle")
                             payload.optString("client-key").takeIf { it.isNotEmpty() }?.let { prefs.edit().putString("lgKey_$ip", it).apply() }
                             connecting = false
                             state(State.CONNECTED)
@@ -63,7 +69,19 @@ class LgTv(private val ctx: Context, status: (String) -> Unit) : Tv(ctx, status)
                             connecting = false; state(State.FAILED)
                             status("A TV LG recusou. Toque num botão e escolha Permitir/Sim na TV")
                         }
-                        else -> status("Na TV LG, escolha Permitir/Sim para liberar o controle")
+                        else -> {
+                            diag("TV recebeu o pedido (${payload.optString("pairingType", msg.optString("type"))}): aguardando Permitir na TV")
+                            status("Olhe a TV: escolha Permitir/Sim")
+                            val w = webSocket
+                            thread {
+                                Thread.sleep(30_000)
+                                if (ws == w && !connected) {
+                                    diag("Sem resposta da TV em 30 s")
+                                    status("A TV não respondeu ao pedido. Toque num botão para tentar de novo")
+                                    connecting = false; w.close(1000, null); ws = null; state(State.FAILED)
+                                }
+                            }
+                        }
                     }
                     return
                 }
@@ -71,6 +89,7 @@ class LgTv(private val ctx: Context, status: (String) -> Unit) : Tv(ctx, status)
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket != ws) return
+                diag("Falha em $url: ${Diag.err(t)}" + (response?.let { " · HTTP ${it.code}" } ?: ""))
                 if (fallback != null && !connected) { open(fallback, null); return }
                 connecting = false; pointer = null
                 state(State.FAILED)
@@ -78,6 +97,7 @@ class LgTv(private val ctx: Context, status: (String) -> Unit) : Tv(ctx, status)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (webSocket != ws) return
+                diag("Conexão fechada ($code $reason)")
                 connecting = false; pointer = null; state(State.OFFLINE)
             }
         })
