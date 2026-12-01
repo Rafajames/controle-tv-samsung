@@ -300,7 +300,10 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
                 if (code == 200 || code == 404) answered.set(true)
                 if (code == 200) {
                     val name = runCatching { JSONObject(body).optString("name") }.getOrNull()?.ifEmpty { null } ?: k.name
-                    found.add(TvApp(name, id, 2, "")); break
+                    val own = runCatching { JSONObject(body).optString("icon") }.getOrNull().orEmpty()
+                    // Caminho padrão que a Samsung usa para o ícone de cada app
+                    val path = own.ifEmpty { "/opt/share/webappservice/apps_icon/FirstScreen/$id/250x250.png" }
+                    found.add(TvApp(name, id, 2, path)); break
                 }
             }
         } }
@@ -317,6 +320,44 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         status("Encontrei ${installed.size} apps na TV")
         onIcon?.invoke()  // redesenha os atalhos
         runPendingLaunch()
+        fetchIcons(host)
+    }
+
+    /** Tenta buscar o ícone real de cada app (TVs que não entregam a lista completa). Anota o resultado no diagnóstico. */
+    private fun fetchIcons(host: String) {
+        val todo = installed.filter { it.icon.isNotEmpty() && !iconFile(it.id).exists() }
+        if (todo.isEmpty()) return
+        diag("Ícones: pedindo ${todo.size} à TV (caminho ${todo.first().icon})")
+        todo.forEach { ws?.send(emit("ed.apps.icon", JSONObject().put("iconPath", it.icon))) }
+        thread {
+            Thread.sleep(6000)
+            val got = todo.count { iconFile(it.id).exists() }
+            diag("Ícones: $got de ${todo.size} recebidos pelo WebSocket")
+            if (got > 0) return@thread
+            // Plano B: o mesmo caminho por HTTP, nas portas da TV
+            val a = todo.first()
+            val urls = listOf(
+                "http://$host:8001/api/v2/applications/${a.id}/icon",
+                "http://$host:8001${a.icon}",
+                "https://$host:8002${a.icon}",
+                "http://$host:7676${a.icon}"
+            )
+            for (u in urls) {
+                val r = runCatching { client.newCall(Request.Builder().url(u).get().build()).execute().use { it.code to it.body?.bytes() } }
+                    .getOrNull()
+                val ok = r != null && r.first == 200 && (r.second?.size ?: 0) > 200
+                diag("Ícones HTTP ${u.substringAfter("//").substringBefore("/")}${u.substringAfter("//").substringAfter("/", "").let { "/" + it.take(40) }} → ${r?.first ?: "sem resposta"}${if (ok) " (${r!!.second!!.size} bytes)" else ""}")
+                if (ok) {
+                    todo.forEach { t ->
+                        val url = u.replace(a.id, t.id).replace(a.icon, t.icon)
+                        runCatching { client.newCall(Request.Builder().url(url).get().build()).execute().use { x ->
+                            if (x.code == 200) x.body?.bytes()?.takeIf { it.size > 200 }?.let { iconFile(t.id).writeBytes(it) } } }
+                    }
+                    onIcon?.invoke(); return@thread
+                }
+            }
+            diag("Ícones: a TV não entregou nenhum. Vou usar os ícones do app")
+        }
     }
 
     /** GET; devolve (código HTTP, corpo) ou (-1, "") se não conectou. */
