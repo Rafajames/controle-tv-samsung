@@ -100,7 +100,9 @@ object TvFinder {
         val xml = c.inputStream.bufferedReader().use { it.readText() }
         val low = xml.lowercase()
         val name = Regex("<friendlyName>([^<]+)</friendlyName>").find(xml)?.groupValues?.get(1)?.replace("&amp;", "&") ?: "TV"
+        if (ip == localIp()) return null   // o próprio celular
         when {
+            listOf("microsoft", "windows", "iphone", "macbook", "bubbleupnp", "android phone").any { it in low } -> null  // PC/celular, não TV
             "hisense" in low || "vidaa" in low || ("toshiba" in low && open(ip, 36669)) -> Found("vidaa", ip, name)
             "chromecast" in low || "google" in low -> null   // Android/Google TV: achada pelo mDNS
             "mediarenderer" in low || dial != null -> Found("basic", ip, name, location)
@@ -165,12 +167,14 @@ object TvFinder {
         pool.shutdown(); pool.awaitTermination(8, TimeUnit.SECONDS)
     }
 
-    private fun localPrefix(): String? = NetworkInterface.getNetworkInterfaces().toList()
+    private fun localPrefix(): String? = localIp()?.substringBeforeLast('.')
+
+    private fun localIp(): String? = NetworkInterface.getNetworkInterfaces().toList()
         .filter { it.isUp && !it.isLoopback }
         .sortedByDescending { it.name.startsWith("wlan") }
         .flatMap { it.inetAddresses.toList() }
         .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
-        ?.hostAddress?.substringBeforeLast('.')
+        ?.hostAddress
 
     /** IP digitado à mão: descobre a marca pelas portas que a TV responde. */
     fun identify(ip: String): Found? = identifyRaw(ip).also { Diag.add("[IP manual] $ip → ${it?.brand ?: "nenhuma TV respondeu"}") }

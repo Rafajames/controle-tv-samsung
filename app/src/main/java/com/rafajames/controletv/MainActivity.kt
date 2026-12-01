@@ -90,7 +90,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("askedNotif", true).apply()
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9)
         }
-        findViewById<View>(R.id.statusPill).setOnClickListener { buzz(); scan(pick = true) }
+        findViewById<View>(R.id.statusPill).setOnClickListener { buzz(); showConnection() }
         voiceButton(findViewById(R.id.voice))
         // Uma vez: atalhos iguais aos apps da TV (sai o Xbox, entram YouTube, TV Plus e Browser)
         if (!prefs.getBoolean("appsV2", false)) prefs.edit().putString("apps", defaultApps).putBoolean("appsV2", true).apply()
@@ -196,7 +196,7 @@ class MainActivity : Activity() {
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0)
                     addView(TextView(context).apply { text = f.name; textSize = 15f; setTextColor(p.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
-                    addView(TextView(context).apply { text = "${Tv.brands[f.brand]} · ${f.ip}"; textSize = 12f; setTextColor(p.muted) })
+                    addView(TextView(context).apply { text = Tv.brands[f.brand]; textSize = 12f; setTextColor(p.muted) })
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(context).apply { text = if (current) "Conectada" else "Conectar"; textSize = 13f; setTextColor(acc); typeface = android.graphics.Typeface.DEFAULT_BOLD })
                 setOnClickListener { buzz(); dialog.dismiss(); if (!current) useTv(f) }
@@ -588,8 +588,8 @@ class MainActivity : Activity() {
         // TV conectada
         val tvSub = when {
             irMode -> "Modo infravermelho"
-            tv.connected -> "${tv.brandName} · ${tv.ip} · Wi‑Fi"
-            tv.ip != null -> "Desconectada · ${tv.ip}"
+            tv.connected -> "${tv.brandName} · conectada pelo Wi‑Fi"
+            tv.ip != null -> "${tv.brandName} · desconectada"
             else -> "Nenhuma TV encontrada ainda"
         } + (tv.voiceSupport?.let { if (it) " · voz" else "" } ?: "")
         box.addView(LinearLayout(this).apply {
@@ -766,11 +766,11 @@ class MainActivity : Activity() {
                 if (useIr != irMode) { irMode = useIr; applyMode() } else refreshPill(null)
                 d.dismiss()
             }
-            .setPositiveButton("Reconectar") { _, _ ->
+            .setPositiveButton(if (irMode) "OK" else "Reconectar") { _, _ ->
                 if (irMode) status.text = "Modo IR: aponte o topo do celular para a TV"
                 else if (tv.ip == null) scan() else { autoScanned = false; tv.connect() }
             }
-            .setNeutralButton("Procurar TV") { _, _ -> scan() }
+            .setNeutralButton("Procurar outra TV") { _, _ -> scan(pick = true) }
             .setNegativeButton("Fechar", null)
             .show()
     }

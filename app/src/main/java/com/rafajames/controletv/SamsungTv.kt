@@ -67,6 +67,8 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         val token = prefs.getString("token", null)
         status("Conectando…")
         diag("Conectando wss://$host:8002 (${if (token == null) "sem chave: a TV vai pedir Permitir" else "com chave salva"})")
+        // O endereço para ligar a TV pela rede vem da própria TV, mesmo antes de ela autorizar
+        if (prefs.getString("mac", null) == null) thread { runCatching { learnMac(host) } }
         val name = Base64.encodeToString("Controle TV".toByteArray(), Base64.NO_WRAP)
         val url = "wss://$host:8002/api/v2/channels/samsung.remote.control?name=$name" +
             (token?.let { "&token=$it" } ?: "")
@@ -130,6 +132,17 @@ class SamsungTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
                 onState?.invoke(State.OFFLINE)
             }
         })
+        // Se a TV não confirmar em 30 s (aviso ignorado ou travado), libera para tentar de novo
+        val w = ws
+        thread {
+            Thread.sleep(30_000)
+            if (ws == w && connecting && !connected) {
+                diag("Sem confirmação da TV em 30 s")
+                connecting = false; w?.cancel(); ws = null
+                onState?.invoke(State.FAILED)
+                status("A TV não confirmou. Se apareceu um aviso nela, escolha Permitir e toque num botão")
+            }
+        }
     }
 
     override fun disconnect() {
