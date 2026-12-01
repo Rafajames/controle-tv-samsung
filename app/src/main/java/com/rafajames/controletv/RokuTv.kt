@@ -27,6 +27,13 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         lanClient.newCall(Request.Builder().url(base + path).post(ByteArray(0).toRequestBody()).build()).execute().use { it.code }
     }.getOrDefault(-1)
 
+    /** A Roku respondeu, mas recusou o comando (403: "Controle por aplicativos móveis" limitado/desativado na TV). */
+    private fun blocked(code: Int, what: String) {
+        diag("$what → HTTP $code")
+        val msg = if (code == 403 || code == 401) HELP_403 else "A Roku recusou o comando (HTTP $code)"
+        lastError = "HTTP $code"; status(msg); state(State.FAILED)
+    }
+
     private fun get(path: String): String? = runCatching {
         lanClient.newCall(Request.Builder().url(base + path).build()).execute().use { if (it.isSuccessful) it.body?.string() else null }
     }.getOrNull()
@@ -39,7 +46,10 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
             diag(if (info == null) "Sem resposta em $base/query/device-info" else "Respondeu em $base")
             if (info == null) { state(State.FAILED); status("Não achei a Roku TV. Ela está ligada e no mesmo Wi‑Fi?"); return@thread }
             model = tag(info, "user-device-name") ?: tag(info, "model-name")
-            state(State.CONNECTED)
+            val mode = tag(info, "ecp-setting-mode")
+            diag("Modelo ${tag(info, "model-name")} · controle por apps: ${mode ?: "?"}")
+            if (mode == "limited" || mode == "disabled") { lastError = "ecp-setting-mode=$mode"; status(HELP_403); state(State.FAILED) }
+            else state(State.CONNECTED)
             refreshApps()
         }
     }
@@ -52,7 +62,10 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
         if (k == "KEY_POWER") { power(); return }
         val name = keys[k] ?: return
         val path = when (cmd) { "Press" -> "/keydown/$name"; "Release" -> "/keyup/$name"; else -> "/keypress/$name" }
-        worker.execute { if (post(path) == -1) { state(State.FAILED) } else if (!connected) state(State.CONNECTED) }
+        worker.execute {
+            val c = post(path)
+            when { c == -1 -> state(State.FAILED); c in 200..299 -> if (!connected) state(State.CONNECTED); else -> blocked(c, "Tecla $name") }
+        }
     }
 
     override fun text(t: String) = worker.execute {
@@ -86,12 +99,17 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
             ?: known.entries.firstOrNull { norm(name).contains(it.key) }?.value
         if (appId == null) { status("Não achei \"$name\" na Roku"); onLaunchFailed?.invoke(name); return }
         worker.execute {
-            when (post("/launch/$appId")) {
+            when (val code = post("/launch/$appId")) {
                 200, 204 -> status("Abrindo $name")
                 404 -> { status("$name não está instalado nesta Roku"); onLaunchFailed?.invoke(name) }
-                else -> status("A Roku não respondeu")
+                -1 -> status("A Roku não respondeu")
+                else -> { blocked(code, "Abrir $name"); onLaunchFailed?.invoke(name) }
             }
         }
+    }
+
+    private companion object {
+        const val HELP_403 = "A Roku bloqueou o controle. Na TV: Configurações › Sistema › Configurações avançadas › Controle por aplicativos móveis › Padrão (ou Permissivo)"
     }
 
     private val known = mapOf("netflix" to "12", "youtube" to "837", "prime" to "13", "disney" to "291097",
@@ -99,9 +117,9 @@ class RokuTv(ctx: Context, status: (String) -> Unit) : Tv(ctx, status) {
 
     override fun power() {
         worker.execute {
-            if (post("/keypress/Power") == -1) {
-                status("A Roku não respondeu. Ative em Configurações › Sistema › Energia: \"Ligar rápido\"")
-            }
+            val c = post("/keypress/Power")
+            if (c == -1) status("A Roku não respondeu. Ative em Configurações › Sistema › Energia: \"Ligar rápido\"")
+            else if (c !in 200..299) blocked(c, "Ligar/desligar")
         }
     }
 }

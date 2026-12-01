@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 
 /**
  * Procura TVs no Wi‑Fi: SSDP (Samsung, LG, Roku), mDNS (Android TV / Google TV)
- * e, por garantia, a varredura antiga da Samsung (porta 8001).
+ * e, por garantia, uma varredura por IP nas portas de cada marca (funciona quando o roteador não repassa multicast).
  */
 object TvFinder {
     data class Found(val brand: String, val ip: String, val name: String, val location: String? = null)
@@ -38,7 +38,7 @@ object TvFinder {
             val jobs = listOf(
                 thread { runCatching { ssdp(::add) } },
                 thread { runCatching { nsd(ctx, ::add) } },
-                thread { runCatching { samsungSweep(::add) } },
+                thread { runCatching { sweep(::add) } },
             )
             jobs.forEach { it.join(9000) }
         } finally { runCatching { lock.release() } }
@@ -54,17 +54,20 @@ object TvFinder {
         val seen = HashSet<String>()
         MulticastSocket(null).use { s ->
             s.reuseAddress = true; s.bind(InetSocketAddress(0)); s.soTimeout = 400
+            // Com dados móveis ligados o Android pode mandar o multicast pela interface errada: fixa na do Wi‑Fi
+            runCatching { localIp()?.let { s.networkInterface = NetworkInterface.getByInetAddress(InetAddress.getByName(it)) } }
             val group = InetAddress.getByName("239.255.255.250")
-            repeat(2) {
-                targets.forEach { st ->
-                    val msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: $st\r\n\r\n".toByteArray()
-                    s.send(DatagramPacket(msg, msg.size, group, 1900))
-                }
+            fun search() = targets.forEach { st ->
+                val msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 3\r\nST: $st\r\n\r\n".toByteArray()
+                runCatching { s.send(DatagramPacket(msg, msg.size, group, 1900)) }
             }
-            val end = System.currentTimeMillis() + 3500
+            val start = System.currentTimeMillis()
+            var sent = 0
+            val end = start + 6000
             val buf = ByteArray(2048)
             val pool = Executors.newFixedThreadPool(8)
             while (System.currentTimeMillis() < end) {
+                if (sent < 3 && System.currentTimeMillis() - start >= sent * 2000L) { search(); sent++ }   // reenvia a cada 2 s
                 val p = DatagramPacket(buf, buf.size)
                 try { s.receive(p) } catch (_: SocketTimeoutException) { continue }
                 val ip = p.address.hostAddress ?: continue
@@ -84,7 +87,7 @@ object TvFinder {
                         "other" -> location?.let { describe(ip, it) }?.let(add)
                         // Samsung responde SSDP também em celulares e caixas de som: confirma que é TV
                         "samsung" -> samsungInfo(ip, 1500)?.let { add(Found("samsung", ip, it)) }
-                        else -> add(Found(brand, ip, location?.let { friendlyName(it) } ?: Tv.brands[brand]!!))
+                        else -> add(Found(brand, ip, if (brand == "roku") rokuName(ip) ?: Tv.brands[brand]!! else location?.let { friendlyName(it) } ?: Tv.brands[brand]!!))
                     }
                 }
             }
@@ -158,14 +161,37 @@ object TvFinder {
         runCatching { nsd.stopServiceDiscovery(listener) }
     }
 
-    // ---------- Varredura Samsung (a de sempre, porta 8001) ----------
+    // ---------- Varredura por IP (não depende de multicast) ----------
 
-    private fun samsungSweep(add: (Found) -> Unit) {
+    private fun sweep(add: (Found) -> Unit) {
         val prefix = localPrefix() ?: return
-        val pool = Executors.newFixedThreadPool(64)
-        for (i in 1..254) pool.execute { samsungInfo("$prefix.$i", 700)?.let { add(Found("samsung", "$prefix.$i", it)) } }
-        pool.shutdown(); pool.awaitTermination(8, TimeUnit.SECONDS)
+        val me = localIp()
+        val pool = Executors.newFixedThreadPool(128)
+        for (i in 1..254) if ("$prefix.$i" != me) pool.execute { probe("$prefix.$i", 500)?.let(add) }
+        pool.shutdown(); pool.awaitTermination(9, TimeUnit.SECONDS)
     }
+
+    /** Descobre se há uma TV neste IP, olhando as portas de cada marca (confirmando de verdade, não só porta aberta). */
+    private fun probe(ip: String, t: Int): Found? {
+        samsungInfo(ip, t)?.let { return Found("samsung", ip, it) }
+        rokuName(ip, t)?.let { return Found("roku", ip, it) }
+        val manual = t >= 1500   // IP digitado: pode testar mais portas; na varredura de 254 IPs, só as mais específicas (rápido)
+        if (open(ip, 3001, t) || (manual && open(ip, 3000, t))) return Found("lg", ip, "TV LG")
+        if (open(ip, 6466, t) || (manual && open(ip, 6467, t))) return Found("androidtv", ip, "Android TV")
+        if (open(ip, 36669, t)) return Found("vidaa", ip, "TV VIDAA")
+        return null
+    }
+
+    /** Nome da Roku (o que está nas Configurações da TV) ou null se não for Roku. */
+    private fun rokuName(ip: String, timeout: Int = 1500): String? = runCatching {
+        val c = URL("http://$ip:8060/query/device-info").openConnection() as HttpURLConnection
+        c.connectTimeout = timeout; c.readTimeout = timeout
+        if (c.responseCode != 200) return null
+        val xml = c.inputStream.bufferedReader().use { it.readText() }
+        if ("<device-info" !in xml) return null
+        fun tag(n: String) = Regex("<$n>([^<]+)</$n>").find(xml)?.groupValues?.get(1)?.replace("&amp;", "&")
+        tag("user-device-name") ?: tag("friendly-device-name") ?: tag("model-name")?.let { "Roku $it" } ?: "Roku TV"
+    }.getOrNull()
 
     private fun localPrefix(): String? = localIp()?.substringBeforeLast('.')
 
@@ -179,18 +205,7 @@ object TvFinder {
     /** IP digitado à mão: descobre a marca pelas portas que a TV responde. */
     fun identify(ip: String): Found? = identifyRaw(ip).also { Diag.add("[IP manual] $ip → ${it?.brand ?: "nenhuma TV respondeu"}") }
 
-    private fun identifyRaw(ip: String): Found? {
-        samsungInfo(ip, 1500)?.let { return Found("samsung", ip, it) }
-        runCatching {
-            val c = URL("http://$ip:8060/query/device-info").openConnection() as HttpURLConnection
-            c.connectTimeout = 1500; c.readTimeout = 1500
-            if (c.responseCode == 200) return Found("roku", ip, "Roku TV")
-        }
-        if (open(ip, 3001) || open(ip, 3000)) return Found("lg", ip, "TV LG")
-        if (open(ip, 6466) || open(ip, 6467)) return Found("androidtv", ip, "Android TV")
-        if (open(ip, 36669)) return Found("vidaa", ip, "TV VIDAA")
-        return null
-    }
+    private fun identifyRaw(ip: String): Found? = probe(ip, 1500)
 
-    private fun open(ip: String, port: Int) = runCatching { Socket().use { it.connect(InetSocketAddress(ip, port), 1200) }; true }.getOrDefault(false)
+    private fun open(ip: String, port: Int, timeout: Int = 1200) = runCatching { Socket().use { it.connect(InetSocketAddress(ip, port), timeout) }; true }.getOrDefault(false)
 }
