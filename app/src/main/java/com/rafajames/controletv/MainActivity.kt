@@ -134,7 +134,7 @@ class MainActivity : Activity() {
     /** Troca para outra TV (de qualquer marca) e conecta. */
     private fun useTv(f: TvFinder.Found) {
         tv.disconnect()
-        prefs.edit().putString("brand", f.brand).putString("tvName", f.name).putString("location", f.location).apply()
+        prefs.edit().putString("brand", f.brand).putString("tvName", customName(f.ip) ?: f.name).putString("location", f.location).apply()
         tv = Tv.create(this, tvStatus)
         bindTv()
         tv.setIp(f.ip)
@@ -143,6 +143,22 @@ class MainActivity : Activity() {
         status.text = "Conectando a ${f.name}…"
         applyMode()
         renderApps()
+    }
+
+    /** Nome dado pelo usuário a uma TV (por IP), para distinguir várias TVs da mesma marca. */
+    private fun customName(ip: String) = prefs.getString("name_$ip", null)?.ifBlank { null }
+
+    private fun renameTv(ip: String, current: String, done: () -> Unit = {}) {
+        val input = EditText(this).apply { hint = "Ex.: TV da sala"; isSingleLine = true; setText(current); setSelection(current.length) }
+        AlertDialog.Builder(this).setTitle("Nome da TV ($ip)")
+            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input, LinearLayout.LayoutParams(-1, -2)) })
+            .setPositiveButton("Salvar") { _, _ ->
+                val n = input.text.toString().trim()
+                prefs.edit().apply { if (n.isEmpty()) remove("name_$ip") else putString("name_$ip", n) }.apply()
+                if (ip == tv.ip && n.isNotEmpty()) { prefs.edit().putString("tvName", n).apply(); refreshPill(null) }
+                done()
+            }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private val tvLabel get() = tv.tvName ?: tv.model ?: "TV ${tv.brandName}"
@@ -181,7 +197,7 @@ class MainActivity : Activity() {
         box.addView(TextView(this).apply {
             textSize = 12f; setTextColor(p.muted)
             text = if (list.isEmpty()) "Nenhuma TV respondeu. Confira se ela está ligada e no mesmo Wi‑Fi."
-                else "${list.size} encontrada(s) no Wi‑Fi"
+                else "${list.size} encontrada(s) no Wi‑Fi · segure uma TV para dar um nome"
         })
         list.forEach { f ->
             val current = !irMode && f.ip == tv.ip && f.brand == tv.brand
@@ -196,11 +212,12 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(46), dp(46)))
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0)
-                    addView(TextView(context).apply { text = f.name; textSize = 15f; setTextColor(p.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
-                    addView(TextView(context).apply { text = Tv.brands[f.brand]; textSize = 12f; setTextColor(p.muted) })
+                    addView(TextView(context).apply { text = customName(f.ip) ?: f.name; textSize = 15f; setTextColor(p.text); typeface = android.graphics.Typeface.DEFAULT_BOLD })
+                    addView(TextView(context).apply { text = "${Tv.brands[f.brand]} · ${f.ip}"; textSize = 12f; setTextColor(p.muted) })
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(TextView(context).apply { text = if (current) "Conectada" else "Conectar"; textSize = 13f; setTextColor(acc); typeface = android.graphics.Typeface.DEFAULT_BOLD })
                 setOnClickListener { buzz(); dialog.dismiss(); if (!current) useTv(f) }
+                setOnLongClickListener { buzz(); dialog.dismiss(); renameTv(f.ip, customName(f.ip) ?: f.name) { showTvPicker(list) }; true }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
         fun action(label: String, click: () -> Unit) = Button(this).apply {
@@ -209,6 +226,7 @@ class MainActivity : Activity() {
             setOnClickListener { buzz(); dialog.dismiss(); click() }
         }
         box.addView(action("Procurar de novo") { scan() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        tv.ip?.let { cur -> box.addView(action("Renomear a TV atual") { renameTv(cur, tv.tvName ?: "") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }) }
         box.addView(action("Digitar IP manualmente") { askIp() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if (ir.available) box.addView(action(if (irMode) "Voltar para o Wi‑Fi" else "Usar infravermelho (sem Wi‑Fi)") {
             if (irMode) { irMode = false; applyMode() } else showConnection()
