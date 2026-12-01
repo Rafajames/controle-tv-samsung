@@ -1,7 +1,21 @@
 package com.rafajames.controletv
 
-/** Códigos IR de outras marcas (além de Samsung e LG): protocolo, aparelho, subaparelho (-1 = nenhum) e tecla → comando. */
+// Gerado a partir do irdb (https://github.com/probonopd/irdb).
+// Contains/accesses irdb by Simon Peter and contributors, used under permission.
+// For licensing details and for information on how to contribute to the database, see https://github.com/probonopd/irdb
+
+/** Códigos IR de outras marcas: protocolo, aparelho, subaparelho (-1 = nenhum) e tecla → comando. */
 object IrCodes {
     class Brand(val name: String, val proto: String, val dev: Int, val sub: Int, val keys: Map<String, Int>)
-    val brands = listOf<Brand>()
+    val brands = listOf(
+        Brand("Toshiba", "NEC", 64, -1, mapOf("KEY_POWER" to 18, "KEY_VOLUP" to 26, "KEY_VOLDOWN" to 30, "KEY_MUTE" to 16, "KEY_CHUP" to 27, "KEY_CHDOWN" to 31, "KEY_ENTER" to 23, "KEY_MENU" to 128, "KEY_RETURN" to 88, "KEY_SOURCE" to 15, "KEY_0" to 0, "KEY_1" to 1, "KEY_2" to 2, "KEY_3" to 3, "KEY_4" to 4, "KEY_5" to 5, "KEY_6" to 6, "KEY_7" to 7, "KEY_8" to 8, "KEY_9" to 9)),
+        Brand("AOC", "NEC", 0, 189, mapOf("KEY_POWER" to 1, "KEY_MUTE" to 4, "KEY_UP" to 24, "KEY_DOWN" to 28, "KEY_LEFT" to 16, "KEY_RIGHT" to 12, "KEY_MENU" to 10, "KEY_SOURCE" to 5, "KEY_INFO" to 64, "KEY_0" to 65, "KEY_1" to 21, "KEY_2" to 22, "KEY_3" to 23, "KEY_4" to 25, "KEY_5" to 26, "KEY_6" to 27, "KEY_7" to 29, "KEY_8" to 30, "KEY_9" to 31)),
+        Brand("Philco", "NEC", 80, -1, mapOf("KEY_POWER" to 23, "KEY_VOLUP" to 18, "KEY_VOLDOWN" to 21, "KEY_MUTE" to 11, "KEY_CHUP" to 25, "KEY_CHDOWN" to 24, "KEY_MENU" to 94, "KEY_SOURCE" to 9, "KEY_INFO" to 7, "KEY_0" to 12, "KEY_1" to 13, "KEY_2" to 14, "KEY_3" to 15, "KEY_4" to 28, "KEY_5" to 29, "KEY_6" to 30, "KEY_7" to 31, "KEY_8" to 4, "KEY_9" to 5)),
+        Brand("Philips", "RC5", 0, -1, mapOf("KEY_POWER" to 12, "KEY_VOLUP" to 16, "KEY_VOLDOWN" to 17, "KEY_MUTE" to 13, "KEY_CHUP" to 32, "KEY_CHDOWN" to 33, "KEY_UP" to 28, "KEY_DOWN" to 29, "KEY_LEFT" to 44, "KEY_RIGHT" to 43, "KEY_MENU" to 46, "KEY_RETURN" to 15, "KEY_SOURCE" to 56, "KEY_INFO" to 15, "KEY_0" to 0, "KEY_1" to 1, "KEY_2" to 2, "KEY_3" to 3, "KEY_4" to 4, "KEY_5" to 5, "KEY_6" to 6, "KEY_7" to 7, "KEY_8" to 8, "KEY_9" to 9)),
+        Brand("TCL", "RCA38", 15, -1, mapOf("KEY_POWER" to 42, "KEY_VOLUP" to 47, "KEY_VOLDOWN" to 46, "KEY_MUTE" to 63, "KEY_CHUP" to 45, "KEY_CHDOWN" to 44, "KEY_UP" to 89, "KEY_DOWN" to 88, "KEY_LEFT" to 86, "KEY_RIGHT" to 87, "KEY_ENTER" to 244, "KEY_MENU" to 8, "KEY_RETURN" to 39, "KEY_SOURCE" to 163, "KEY_INFO" to 60, "KEY_0" to 48, "KEY_1" to 49, "KEY_2" to 50, "KEY_3" to 51, "KEY_4" to 52, "KEY_5" to 53, "KEY_6" to 54, "KEY_7" to 55, "KEY_8" to 56, "KEY_9" to 57)),
+        Brand("Panasonic", "PANA", 128, 0, mapOf("KEY_POWER" to 61, "KEY_VOLUP" to 32, "KEY_VOLDOWN" to 33, "KEY_MUTE" to 50, "KEY_CHUP" to 52, "KEY_CHDOWN" to 53, "KEY_UP" to 74, "KEY_DOWN" to 75, "KEY_LEFT" to 78, "KEY_RIGHT" to 79, "KEY_ENTER" to 73, "KEY_MENU" to 82, "KEY_RETURN" to 212, "KEY_SOURCE" to 5, "KEY_0" to 25, "KEY_1" to 16, "KEY_2" to 17, "KEY_3" to 18, "KEY_4" to 19, "KEY_5" to 20, "KEY_6" to 21, "KEY_7" to 22, "KEY_8" to 23, "KEY_9" to 24)),
+        Brand("Sony", "SONY12", 1, -1, mapOf("KEY_POWER" to 21, "KEY_VOLUP" to 18, "KEY_VOLDOWN" to 19, "KEY_MUTE" to 20, "KEY_CHUP" to 16, "KEY_CHDOWN" to 17, "KEY_UP" to 116, "KEY_DOWN" to 117, "KEY_LEFT" to 52, "KEY_RIGHT" to 51, "KEY_ENTER" to 11, "KEY_MENU" to 96, "KEY_RETURN" to 99, "KEY_SOURCE" to 37, "KEY_INFO" to 58, "KEY_0" to 9, "KEY_1" to 0, "KEY_2" to 1, "KEY_3" to 2, "KEY_4" to 3, "KEY_5" to 4, "KEY_6" to 5, "KEY_7" to 6, "KEY_8" to 7, "KEY_9" to 8)),
+        Brand("Sharp", "SHARP", 1, -1, mapOf("KEY_POWER" to 22, "KEY_VOLUP" to 20, "KEY_VOLDOWN" to 21, "KEY_MUTE" to 23, "KEY_CHUP" to 17, "KEY_CHDOWN" to 18, "KEY_UP" to 87, "KEY_DOWN" to 32, "KEY_LEFT" to 215, "KEY_RIGHT" to 216, "KEY_ENTER" to 82, "KEY_MENU" to 198, "KEY_RETURN" to 245, "KEY_0" to 10, "KEY_1" to 1, "KEY_2" to 2, "KEY_3" to 3, "KEY_4" to 4, "KEY_5" to 5, "KEY_6" to 6, "KEY_7" to 7, "KEY_8" to 8, "KEY_9" to 9)),
+        Brand("JVC", "JVC", 3, -1, mapOf("KEY_POWER" to 23, "KEY_VOLUP" to 30, "KEY_VOLDOWN" to 31, "KEY_MUTE" to 28, "KEY_CHUP" to 25, "KEY_CHDOWN" to 24, "KEY_UP" to 25, "KEY_DOWN" to 24, "KEY_LEFT" to 31, "KEY_RIGHT" to 30, "KEY_ENTER" to 10, "KEY_MENU" to 122, "KEY_RETURN" to 5, "KEY_SOURCE" to 19, "KEY_INFO" to 4, "KEY_0" to 32, "KEY_1" to 33, "KEY_2" to 34, "KEY_3" to 35, "KEY_4" to 36, "KEY_5" to 37, "KEY_6" to 38, "KEY_7" to 39, "KEY_8" to 40, "KEY_9" to 41)),
+    )
 }
