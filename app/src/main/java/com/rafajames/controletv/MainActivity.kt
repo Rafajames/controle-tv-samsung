@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         appsRow = findViewById(R.id.apps)
         wire(findViewById(R.id.root))
         findViewById<View>(R.id.settings).setOnClickListener { showSettings() }
-        findViewById<View>(R.id.power).setOnClickListener { buzz(Buzz.HEAVY); if (irMode) ir.send("KEY_POWER") else tv.power() }
+        findViewById<View>(R.id.power).setOnClickListener { buzz(Buzz.HEAVY); powerKey() }
         findViewById<View>(R.id.more).setOnClickListener { buzz(); showMore() }
         findViewById<View>(R.id.keyboard).setOnClickListener { buzz(); showKeyboard() }
         findViewById<View>(R.id.padToggle).setOnClickListener { buzz(); showTouchPad(findViewById<View>(R.id.touchpad).visibility != View.VISIBLE) }
@@ -112,7 +112,8 @@ class MainActivity : Activity() {
     private val tvStatus: (String) -> Unit = { msg ->
         // "Conectando…" e "Conectado" já aparecem na bolinha do topo; TV desligada vira um aviso curto
         val offline = msg.startsWith("Não achei") || msg.contains("desligada") || msg.contains("não respondeu")
-        if (msg != "Conectando…" && msg != "Conectado à TV")
+        val recent = System.currentTimeMillis() - lastPressAt < 10_000
+        if (msg != "Conectando…" && msg != "Conectado à TV" && (!offline || recent))
             runOnUiThread { status.text = if (offline) "TV desligada ou fora do Wi‑Fi" else msg }
     }
 
@@ -390,7 +391,7 @@ class MainActivity : Activity() {
         if (event != null) lastState = event
         val st = lastState
         val (color, text) = when {
-            irMode -> 0xFF64B5F6.toInt() to "Infravermelho · ${if (ir.brand == "lg") "LG" else "Samsung"}"
+            irMode -> 0xFF64B5F6.toInt() to "Infravermelho · ${ir.brandLabel}"
             tv.connected -> 0xFF4CAF50.toInt() to tvLabel
             st == Tv.State.CONNECTING -> 0xFFFFB300.toInt() to "Conectando…"
             tv.ip == null -> 0xFFE53935.toInt() to "TV não encontrada"
@@ -398,16 +399,7 @@ class MainActivity : Activity() {
         }
         findViewById<View>(R.id.statusDot).background.setTint(color)
         findViewById<TextView>(R.id.statusLabel).text = text
-        if (event == Tv.State.CONNECTED) { autoScanned = false; scheduleRenderApps() }
-        // Não conectou no IP salvo: procura a TV na rede uma vez (o roteador pode ter trocado o IP)
-        if (event == Tv.State.FAILED && !irMode && !autoScanned) {
-            autoScanned = true
-            val old = tv.ip
-            thread {
-                val ip = tv.scan()
-                runOnUiThread { if (ip != null && ip != old) { status.text = "Achei a TV em outro endereço ($ip)"; tv.connect() } else if (ip != null) tv.connect() }
-            }
-        }
+        if (event == Tv.State.CONNECTED) { autoScanned = false; ir.learnFrom(tv.brand); scheduleRenderApps() }
     }
 
     /** Aviso flutuante: aparece rápido (2 a 4 s), some sozinho e não repete a mesma frase em seguida. */
@@ -429,7 +421,34 @@ class MainActivity : Activity() {
         init { view.setOnClickListener { handler.removeCallbacks(hide); hide.run() } }
     }
 
-    private fun press(key: String) = if (irMode) ir.send(key) else tv.key(key)
+    /** Último toque do usuário (avisos de "TV desligada" só aparecem logo depois de um toque). */
+    private var lastPressAt = 0L
+
+    /**
+     * Infravermelho: sai na hora. Wi‑Fi: se ainda não conectou e o celular tem IR, o botão sai pelo IR
+     * (sem esperar a rede) e o Wi‑Fi conecta por trás; conectado, usa o Wi‑Fi.
+     */
+    private fun press(key: String) {
+        lastPressAt = System.currentTimeMillis()
+        when {
+            irMode -> ir.send(key)
+            !tv.connected && ir.supports(key) -> { ir.send(key); if (tv.ip != null) tv.connect() }
+            else -> tv.key(key)
+        }
+    }
+
+    /** Ligar/desligar: pelo IR é instantâneo (liga a TV sem depender da rede); sem IR, pela rede. */
+    private fun powerKey() {
+        lastPressAt = System.currentTimeMillis()
+        when {
+            irMode -> ir.send("KEY_POWER")
+            !tv.connected && ir.supports("KEY_POWER") -> {
+                ir.send("KEY_POWER")
+                if (tv.ip != null) handler.postDelayed({ if (!irMode && !tv.connected) tv.connect() }, 8000)
+            }
+            else -> tv.power()
+        }
+    }
 
     private var resumed = false
     override fun onResume() {
@@ -695,6 +714,10 @@ class MainActivity : Activity() {
         divider(about)
         about.addView(line("Versão $myVersion", note("Verificar atualização", acc).apply { typeface = bold }) { dlg.dismiss(); checkUpdate() })
         tv.lastError?.let { divider(about); about.addView(line("Último erro da TV", note(it.take(40)))) }
+        if (IrCodes.brands.isNotEmpty()) about.addView(note("Contains/accesses irdb by Simon Peter and contributors, used under permission. " +
+            "For licensing details and for information on how to contribute to the database, see https://github.com/probonopd/irdb").apply {
+            textSize = 10f; setPadding(dp(16), dp(4), dp(16), dp(12))
+        })
         box.addView(about, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(14) })
 
         dlg.setContentView(android.widget.ScrollView(this).apply { addView(box) })
@@ -755,14 +778,13 @@ class MainActivity : Activity() {
 
     /** Conexão: escolher IR ou Wi-Fi, reconectar ou procurar a TV. */
     private fun showConnection() {
-        val modes = if (ir.available) arrayOf("Wi-Fi (rede) · $tvLabel", "Infravermelho · TV Samsung", "Infravermelho · TV LG")
-            else arrayOf("Wi-Fi (rede) · $tvLabel")
-        val sel = if (!irMode) 0 else if (ir.brand == "lg") 2 else 1
+        val modes = if (ir.available) arrayOf("Wi‑Fi · $tvLabel", "Infravermelho · ${ir.brandLabel}")
+            else arrayOf("Wi‑Fi · $tvLabel")
+        val sel = if (irMode) 1 else 0
         AlertDialog.Builder(this).setTitle("Conexão")
             .setSingleChoiceItems(modes, sel) { d, w ->
                 buzz()
-                if (w > 0) ir.brand = if (w == 2) "lg" else "samsung"
-                val useIr = w > 0
+                val useIr = w == 1
                 if (useIr != irMode) { irMode = useIr; applyMode() } else refreshPill(null)
                 d.dismiss()
             }
@@ -936,7 +958,7 @@ class MainActivity : Activity() {
                 if (irMode) { status.text = "Para abrir apps, troque para Wi-Fi"; return }
                 if (saved != null) openShortcut(saved) else tv.launch(app, ""); return
             }
-            has("desliga", "ligar", "liga a tv") -> { buzz(Buzz.HEAVY); if (irMode) ir.send("KEY_POWER") else tv.power() }
+            has("desliga", "ligar", "liga a tv") -> { buzz(Buzz.HEAVY); powerKey() }
             has("tirar o mudo", "tira o mudo", "mudo", "silencia", "som de volta") -> press("KEY_MUTE")
             has("aumenta", "mais alto", "sobe o volume", "subir o volume", "volume mais") -> pressTimes("KEY_VOLUP", n ?: 3)
             has("diminui", "abaixa", "baixa o volume", "mais baixo", "volume menos") -> pressTimes("KEY_VOLDOWN", n ?: 3)
